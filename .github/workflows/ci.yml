@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  unit-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -27,9 +27,7 @@ jobs:
       - name: Build bolge19
         run: ./tools/build.sh
       - name: Unit tests
-        run: |
-          python3 -B -m unittest discover -s tests -t .
-          python3 -B -m pytest -q tests/test_native_h[3456]*.py
+        run: python3 -B -m unittest discover -s tests -t .
       - name: Native echo loop on upstream fast20.c and bolge19
         run: python3 -B tools/verify_h13_echo_loop.py --output-root "$RUNNER_TEMP/h13"
       - name: Native cat with EOF exit on upstream fast20.c and bolge19
@@ -54,9 +52,39 @@ jobs:
         run: python3 -B tools/verify_h22_cipher2.py --output-root "$RUNNER_TEMP/h22"
       - name: Two-accumulator cipher lowered from an IR module
         run: python3 -B tools/verify_h23_ir_cipher2.py --output-root "$RUNNER_TEMP/h23"
-      - name: Unified native IR dispatcher
+      - name: Unified native IR dispatcher (H25)
         run: python3 -B tools/verify_h25_native_ir_unified.py --output-root "$RUNNER_TEMP/h25"
-      - name: Unified native IR dispatcher
+      - name: Unified native IR dispatcher (H24)
         run: python3 -B tools/verify_h24_native_ir.py --output-root "$RUNNER_TEMP/h24"
       - name: Differential fuzz of the predicated compiler
         run: python3 -B tools/fuzz_predicated.py --seed 100 --count 15
+
+  native-lisp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: h30-h49
+            glob: "tests/test_native_h[34]*.py"
+          - name: h50-h59
+            glob: "tests/test_native_h5*.py"
+          - name: h60-h65
+            glob: "tests/test_native_h6*.py"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Z3 and Zig 0.16.0
+        run: |
+          python3 -m pip install -r requirements-dev.txt ziglang==0.16.0
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec python3 -m ziglang "$@"\n' > "$RUNNER_TEMP/bin/zig"
+          chmod +x "$RUNNER_TEMP/bin/zig"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build bolge19
+        run: ./tools/build.sh
+      - name: Run native Lisp shard (${{ matrix.shard.name }})
+        run: python3 -B -m pytest -q ${{ matrix.shard.glob }}
