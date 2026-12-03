@@ -71,7 +71,9 @@ jobs:
           - name: h50-h59
             glob: "tests/test_native_h5*.py"
           - name: h60-h65
-            glob: "tests/test_native_h6*.py"
+            glob: "tests/test_native_h6[0-5].py"
+          - name: h66-h70
+            glob: "tests/test_native_h6[6-9].py tests/test_native_h70.py"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
