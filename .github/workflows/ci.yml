@@ -68,8 +68,10 @@ jobs:
         shard:
           - name: h30-h49
             glob: "tests/test_native_h[34]*.py"
-          - name: h50-h59
-            glob: "tests/test_native_h5*.py"
+          - name: h50-h54
+            glob: "tests/test_native_h5[0-4].py"
+          - name: h55-h59
+            glob: "tests/test_native_h5[5-9].py"
           - name: h60-h65
             glob: "tests/test_native_h6[0-5].py"
           - name: h66-h70
