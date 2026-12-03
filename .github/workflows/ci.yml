@@ -86,6 +86,8 @@ jobs:
             glob: "tests/test_native_h8[6-9].py tests/test_native_h90.py"
           - name: h91-h95
             glob: "tests/test_native_h9[1-5].py"
+          - name: h96-h100
+            glob: "tests/test_native_h9[6-9].py tests/test_native_h100.py"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
