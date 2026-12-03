@@ -116,3 +116,33 @@ def run_dual_vm_parallel(
     with ThreadPoolExecutor(max_workers=len(vms)) as pool:
         futs = [pool.submit(run_vm_once, vm, image, stdin, timeout) for vm in vms]
         return [f.result() for f in futs]
+
+
+def run_cases_parallel(
+    vms: Sequence[Path],
+    image: Path,
+    cases: Sequence[tuple[bytes, bytes]],
+    *,
+    max_workers: int = 4,
+    timeout: int = 180,
+) -> list[tuple[bytes, bytes, list[bytes]]]:
+    """Run multiple (stdin, expected) cases across all VMs concurrently.
+
+    Caps concurrency at ``max_workers`` (default 4) so multi-hundred-MB images
+    stay well within CI/local memory limits while running ~2-4x faster than
+    sequential execution.
+    """
+    jobs: list[tuple[int, int, Path, bytes]] = []
+    for ci, (stdin, _exp) in enumerate(cases):
+        for vi, vm in enumerate(vms):
+            jobs.append((ci, vi, vm, stdin))
+    results: list[list[bytes]] = [[b""] * len(vms) for _ in cases]
+    workers = max(1, min(max_workers, len(jobs)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        fut_map = {
+            pool.submit(run_vm_once, vm, image, stdin, timeout): (ci, vi)
+            for ci, vi, vm, stdin in jobs
+        }
+        for fut, (ci, vi) in fut_map.items():
+            results[ci][vi] = fut.result()
+    return [(cases[i][0], cases[i][1], results[i]) for i in range(len(cases))]
