@@ -349,20 +349,21 @@ pub fn main(init: std.process.Init.Minimal) !void {
         img_len = kept;
     } else {
         var ws: usize = 0;
-        for (raw) |byte| {
+        for (raw, image) |byte, *dst| {
             if (byte == ' ' or byte == '\t' or byte == '\r' or byte == '\n') ws += 1;
+            dst.* = byte;
         }
         if (ws != 0) {
             std.debug.print("bolge19: AVISO {s}: {d} celdas de espaciado contadas como celdas por el cargador crudo; use --loader canonical para imagenes de texto alineado a opcode\n", .{ path_u8.?, ws });
         }
-        for (raw, 0..) |byte, i| image[i] = byte;
     }
     initAfterLoad();
     std.debug.print("bolge19: imagen={d} celdas zona=[{d},{d}) pat=[{d},{d},{d}...]\n", .{ img_len, zone_start - img_len, zone_start - img_len + chain_zone.len, pat[0], pat[1], pat[2] });
 
     var a: u32 = 0;
-    var c: u64 = 0;
-    var d: u64 = 0;
+    var c: u32 = 0;
+    var d: u32 = 0;
+    var c_mod94: u32 = 0;
     var steps: u64 = 0;
 
     var in_buf: [1]u8 = undefined;
@@ -370,10 +371,34 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // offs[] replica EXACTA de fast20 (incluido su quirk de parentesis)
     const a1_off: i64 = 94 - @mod(@as(i64, @intCast((END - 1) / 6)) - 29524, 94);
     const a2_off: i64 = 94 - @mod(@as(i64, @intCast((END - 1) / 3)) - 59048, 94);
-    var offs: [3]i64 = undefined;
-    offs[0] = 0;
-    offs[1] = @mod(a1_off - @as(i64, @intCast(THIRD)), 94) + 94;
-    offs[2] = a2_off - @as(i64, @intCast(@mod(2 * THIRD, 94))) + 94;
+    const offs0: i64 = 0;
+    const offs1: i64 = @mod(a1_off - @as(i64, @intCast(THIRD)), 94) + 94;
+    const offs2: i64 = a2_off - @as(i64, @intCast(@mod(2 * THIRD, 94))) + 94;
+    const offs_u: [3]u32 = .{
+        @intCast(@mod(offs0, 94)),
+        @intCast(@mod(offs1, 94)),
+        @intCast(@mod(offs2, 94)),
+    };
+
+    const END_U32: u32 = @intCast(END);
+    const THIRD_U32: u32 = @intCast(THIRD);
+    const TWO_THIRD_U32: u32 = @intCast(2 * THIRD);
+    const img_ptr = image.ptr;
+    const img_len_u32: u32 = @intCast(img_len);
+    const fast_limit: u32 = @min(img_len_u32, THIRD_U32);
+
+    // Opcodes table: 0 = NOP/non-op, 1..7 = active opcodes (4,5,23,39,40,62,81)
+    const OP_KIND = comptime blk: {
+        var tbl: [94]u8 = .{0} ** 94;
+        tbl[4] = 1;
+        tbl[5] = 2;
+        tbl[23] = 3;
+        tbl[39] = 4;
+        tbl[40] = 5;
+        tbl[62] = 6;
+        tbl[81] = 7;
+        break :blk tbl;
+    };
 
     const t0 = getTickCountMs();
     var next_report: u64 = 200_000_000;
@@ -383,29 +408,135 @@ pub fn main(init: std.process.Init.Minimal) !void {
             std.debug.print("bolge19: MAX_STEPS {d}\n", .{steps});
             break;
         }
-        const cu: u32 = @truncate(c);
-        const region = cu / @as(u32, @intCast(THIRD));
-        const off_i: i64 = if (region < 3) offs[region] else 0;
-        const idx: usize = @intCast(@mod(@as(i64, cu) + @as(i64, memGet(cu)) + off_i, 94));
+
+        // Fast-path inner loop: c < min(img_len, THIRD), so off_u == 0 and no bounds/overlay checks.
+        if (c < fast_limit and d < END_U32) {
+            const rem_report = next_report - steps;
+            const rem_max = if (max_steps != 0) max_steps - steps else rem_report;
+            const rem_c: u64 = fast_limit - c;
+            const rem_d: u64 = END_U32 - d;
+            const budget: u32 = @intCast(@min(@min(rem_report, rem_max), @min(rem_c, rem_d)));
+            const stop_c: u32 = c + budget;
+            const start_c: u32 = c;
+
+            while (c < stop_c) {
+                const cv = img_ptr[c];
+                const cv_m94: u32 = if (cv < 94) cv else if (cv < 188) cv - 94 else cv % 94;
+                var idx: u32 = c_mod94 + cv_m94;
+                if (idx >= 94) idx -= 94;
+                const kind = OP_KIND[idx];
+                if (kind == 0) {
+                    if (cv < XLAT_CONCAT.len) img_ptr[c] = XLAT_CONCAT[cv];
+                    c += 1;
+                    c_mod94 += 1;
+                    if (c_mod94 == 94) c_mod94 = 0;
+                    d += 1;
+                    continue;
+                }
+                // Active opcode encountered: account elapsed NOPs and dispatch
+                steps += (c - start_c);
+                if (d == END_U32) d = 0;
+                switch (kind) {
+                    1 => {
+                        c = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                        c_mod94 = c % 94;
+                    },
+                    2 => {
+                        const ob = [_]u8{@truncate(a)};
+                        wout(&ob);
+                    },
+                    3 => {
+                        const n = read(0, &in_buf, 1);
+                        a = if (n <= 0) END_U32 - 1 else in_buf[0];
+                    },
+                    4 => {
+                        const dv: u32 = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                        const r = mrot(dv);
+                        if (d < img_len_u32) img_ptr[d] = r else memSet(d, r);
+                        a = r;
+                    },
+                    5 => {
+                        d = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                    },
+                    6 => {
+                        const dv: u32 = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                        const r = mcrz(a, dv);
+                        if (d < img_len_u32) img_ptr[d] = r else memSet(d, r);
+                        a = r;
+                    },
+                    7 => {
+                        std.debug.print("bolge19: HALT steps={d} c={d} d={d} a={d} elapsed={d}s\n", .{ steps, c, d, a, (getTickCountMs() - t0) / 1000 });
+                        return;
+                    },
+                    else => unreachable,
+                }
+                if (c < img_len_u32) {
+                    const enc = img_ptr[c];
+                    if (enc < XLAT_CONCAT.len) img_ptr[c] = XLAT_CONCAT[enc];
+                } else {
+                    const enc = memGet(c);
+                    if (enc < XLAT_CONCAT.len) memSet(c, XLAT_CONCAT[enc]);
+                }
+                c += 1;
+                if (c == END_U32) {
+                    c = 0;
+                    c_mod94 = 0;
+                } else {
+                    c_mod94 += 1;
+                    if (c_mod94 == 94) c_mod94 = 0;
+                }
+                d += 1;
+                if (d == END_U32) d = 0;
+                steps += 1;
+                if (steps == next_report) {
+                    std.debug.print("bolge19: steps={d} c={d} d={d} a={d} overlay={d} elapsed={d}s\n", .{ steps, c, d, a, overlay.count(), (getTickCountMs() - t0) / 1000 });
+                    next_report += 200_000_000;
+                }
+                break;
+            } else {
+                steps += budget;
+                if (d == END_U32) d = 0;
+                if (steps == next_report) {
+                    std.debug.print("bolge19: steps={d} c={d} d={d} a={d} overlay={d} elapsed={d}s\n", .{ steps, c, d, a, overlay.count(), (getTickCountMs() - t0) / 1000 });
+                    next_report += 200_000_000;
+                }
+            }
+            continue;
+        }
+
+        const cv: u32 = if (c < img_len_u32) img_ptr[c] else memGet(c);
+        const off_u: u32 = if (c < THIRD_U32) offs_u[0] else if (c < TWO_THIRD_U32) offs_u[1] else offs_u[2];
+        const cv_m94: u32 = if (cv < 94) cv else if (cv < 188) cv - 94 else cv % 94;
+        var idx: u32 = c_mod94 + cv_m94 + off_u;
+        if (idx >= 94) idx -= 94;
+        if (idx >= 94) idx -= 94;
+
         switch (idx) {
-            4 => c = memGet(@truncate(d)),
+            4 => {
+                c = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                c_mod94 = c % 94;
+            },
             5 => {
                 const ob = [_]u8{@truncate(a)};
                 wout(&ob);
             },
             23 => {
                 const n = read(0, &in_buf, 1);
-                a = if (n <= 0) @truncate(END - 1) else in_buf[0];
+                a = if (n <= 0) END_U32 - 1 else in_buf[0];
             },
             39 => {
-                const r = mrot(memGet(@truncate(d)));
-                memSet(@truncate(d), r);
+                const dv: u32 = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                const r = mrot(dv);
+                if (d < img_len_u32) img_ptr[d] = r else memSet(d, r);
                 a = r;
             },
-            40 => d = memGet(@truncate(d)),
+            40 => {
+                d = if (d < img_len_u32) img_ptr[d] else memGet(d);
+            },
             62 => {
-                const r = mcrz(a, memGet(@truncate(d)));
-                memSet(@truncate(d), r);
+                const dv: u32 = if (d < img_len_u32) img_ptr[d] else memGet(d);
+                const r = mcrz(a, dv);
+                if (d < img_len_u32) img_ptr[d] = r else memSet(d, r);
                 a = r;
             },
             81 => {
@@ -414,13 +545,25 @@ pub fn main(init: std.process.Init.Minimal) !void {
             },
             else => {},
         }
-        const cur: u32 = @truncate(c);
-        const cv = memGet(cur);
-        if (cv < XLAT_CONCAT.len) memSet(cur, XLAT_CONCAT[cv]);
-        c = (c + 1) % END;
-        d = (d + 1) % END;
+        if (c < img_len_u32) {
+            const enc = img_ptr[c];
+            if (enc < XLAT_CONCAT.len) img_ptr[c] = XLAT_CONCAT[enc];
+        } else {
+            const enc = memGet(c);
+            if (enc < XLAT_CONCAT.len) memSet(c, XLAT_CONCAT[enc]);
+        }
+        c += 1;
+        if (c == END_U32) {
+            c = 0;
+            c_mod94 = 0;
+        } else {
+            c_mod94 += 1;
+            if (c_mod94 == 94) c_mod94 = 0;
+        }
+        d += 1;
+        if (d == END_U32) d = 0;
         steps += 1;
-        if (steps >= next_report) {
+        if (steps == next_report) {
             std.debug.print("bolge19: steps={d} c={d} d={d} a={d} overlay={d} elapsed={d}s\n", .{ steps, c, d, a, overlay.count(), (getTickCountMs() - t0) / 1000 });
             next_report += 200_000_000;
         }

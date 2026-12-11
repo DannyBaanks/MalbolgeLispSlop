@@ -76,6 +76,22 @@ jobs:
             glob: "tests/test_native_h6[0-5].py"
           - name: h66-h70
             glob: "tests/test_native_h6[6-9].py tests/test_native_h70.py"
+          - name: h71-h75
+            glob: "tests/test_native_h7[1-5].py"
+          - name: h76-h80
+            glob: "tests/test_native_h7[6-9].py tests/test_native_h80.py"
+          - name: h81-h85
+            glob: "tests/test_native_h8[1-5].py"
+          - name: h86-h90
+            glob: "tests/test_native_h8[6-9].py tests/test_native_h90.py"
+          - name: h91-h95
+            glob: "tests/test_native_h9[1-5].py"
+          - name: h96-h100
+            glob: "tests/test_native_h9[6-9].py tests/test_native_h100.py"
+          - name: h101-h105
+            glob: "tests/test_native_h10[1-5].py"
+          - name: h106-h110
+            glob: "tests/test_native_h10[6-9].py tests/test_native_h110.py"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
